@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>اهرب من المربعات! 🕹️</title>
+  <style>
+    :root { --bg:#0f172a; --fg:#e2e8f0; --accent:#22d3ee; --danger:#ef4444; --ok:#22c55e }
+    *{box-sizing:border-box} body{margin:0;background:linear-gradient(180deg,#0b1023,#111827);font-family:system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Noto Sans,"Helvetica Neue",Arial}
+    .wrap{min-height:100svh;display:grid;place-items:center;padding:16px}
+    .card{width:min(100%,720px);background:#0b1220cc;border:1px solid #1f2937;border-radius:18px;box-shadow:0 10px 30px rgba(0,0,0,.35);overflow:hidden}
+    header{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid #1f2937;color:var(--fg)}
+    header h1{font-size:18px;margin:0;display:flex;gap:8px;align-items:center}
+    header .btns{display:flex;gap:8px}
+    button{cursor:pointer;border:1px solid #334155;background:#111827;color:var(--fg);padding:8px 12px;border-radius:12px;font-weight:600}
+    button:hover{border-color:#475569}
+    .row{display:flex;gap:16px;flex-wrap:wrap;padding:16px}
+    .left{flex:1 1 420px}
+    .right{flex:1 1 220px;display:flex;flex-direction:column;gap:12px}
+    canvas{width:100%;height:520px;display:block;background:#0a0f1f;border-radius:14px;border:1px solid #1f2937}
+    .panel{background:#0a0f1f;border:1px solid #1f2937;border-radius:14px;padding:12px;color:#cbd5e1}
+    .panel h3{margin:0 0 8px;font-size:14px;color:#93c5fd}
+    .kbd{display:inline-block;padding:2px 6px;border:1px solid #334155;border-radius:6px;background:#111827;color:#e5e7eb;font-weight:700}
+    footer{padding:10px 16px;border-top:1px solid #1f2937;color:#94a3b8;font-size:13px}
+    a{color:#7dd3fc}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <header>
+        <h1>اهرب من المربعات! <span>💥⬛↔️</span></h1>
+        <div class="btns">
+          <button id="btnStart">تشغيل ▶️</button>
+          <button id="btnRestart">إعادة 🔄</button>
+        </div>
+      </header>
+      <div class="row">
+        <div class="left">
+          <canvas id="game" width="640" height="520"></canvas>
+        </div>
+        <div class="right">
+          <div class="panel">
+            <h3>التحكم</h3>
+            <p><span class="kbd">◄</span> <span class="kbd">►</span> للتحريك — أو السحب بالإصبع على الموبايل.</p>
+          </div>
+          <div class="panel">
+            <h3>الفكرة</h3>
+            <p>حرك اللاعب (المستطيل المضيء) وتجنب المربعات الحمراء. كل ثانية = نقاط. خذ الجواهر <span style="color:var(--accent)">السيانية</span> لزيادة الدرع و+50 نقطة.</p>
+          </div>
+          <div class="panel">
+            <h3>نصائح</h3>
+            <ul>
+              <li>المربعات تسرّع مع الوقت.</li>
+              <li>اجمع 3 جواهر لدرع مؤقت ضد صدمة واحدة.</li>
+              <li>اضغط "إعادة" لبدء جولة جديدة بسرعة.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <footer>
+        صنع بالحب بـ HTML5 Canvas + Vanilla JS. عدّل القيم في الكود لتغير الصعوبة، السرعة، أو الألوان.
+        <div style="margin-top:6px;color:#a5b4fc">مع كميل ال عرقان ومحمد ال درويش</div>
+      </footer>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+
+    // Game state
+    let running = false, last = 0, elapsed = 0, score = 0, best = 0;
+    let player, hazards, gems, inputs, difficulty, shield;
+
+    function reset(){
+      player = { x: W/2-20, y: H-70, w: 40, h: 16, vx:0, speed: 380 };
+      hazards = [];
+      gems = [];
+      inputs = { left:false, right:false, pointer:null };
+      difficulty = { t:0, spawn:0.9, minSpawn:0.28, speed:140, speedGain:0.08 };
+      shield = { charges:0, active:false, timer:0 };
+      score = 0; elapsed = 0; last = 0;
+    }
+
+    function rectsOverlap(a,b){ return a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y; }
+
+    function spawnHazard(){
+      const size = 16 + Math.random()*24;
+      hazards.push({ x: Math.random()*(W-size), y:-size, w:size, h:size, vy: difficulty.speed + Math.random()*60 });
+    }
+    function spawnGem(){
+      const size = 12;
+      gems.push({ x: Math.random()*(W-14), y:-18, w:size, h:size, vy: difficulty.speed*0.8 + 40 });
+    }
+
+    function update(dt){
+      // difficulty scales with time
+      difficulty.t += dt;
+      difficulty.speed += difficulty.speedGain*dt;
+      const spawnEvery = Math.max(difficulty.minSpawn, difficulty.spawn - difficulty.t*0.03);
+
+      // spawners
+      if(Math.random() < dt / spawnEvery) spawnHazard();
+      if(Math.random() < dt / Math.max(1.2, spawnEvery*2.6)) spawnGem();
+
+      // inputs
+      player.vx = 0;
+      if(inputs.left) player.vx -= 1;
+      if(inputs.right) player.vx += 1;
+      if(inputs.pointer){
+        const targetX = inputs.pointer - player.w/2;
+        const dx = targetX - player.x;
+        player.vx = Math.max(-1, Math.min(1, dx/40));
+      }
+      player.x += player.vx * player.speed * dt;
+      player.x = Math.max(0, Math.min(W - player.w, player.x));
+
+      // move hazards & gems
+      for(const h of hazards){ h.y += h.vy * dt; }
+      for(const g of gems){ g.y += g.vy * dt; }
+
+      // collisions
+      for(let i=hazards.length-1;i>=0;i--){
+        const h = hazards[i];
+        if(rectsOverlap(player,h)){
+          if(shield.active){
+            shield.active=false; shield.timer=0; hazards.splice(i,1);
+          }else{
+            running=false; best = Math.max(best, Math.floor(score));
+          }
+        }else if(h.y>H+30){ hazards.splice(i,1); }
+      }
+      for(let i=gems.length-1;i>=0;i--){
+        const g = gems[i];
+        if(rectsOverlap(player,g)){
+          score += 50; gems.splice(i,1);
+          if(shield.charges<3) shield.charges++;
+          if(shield.charges>=3){ shield.active=true; shield.charges=0; shield.timer=4.2; }
+        }else if(g.y>H+20){ gems.splice(i,1); }
+      }
+
+      // shield timer
+      if(shield.active){
+        shield.timer -= dt;
+        if(shield.timer<=0) shield.active=false;
+      }
+
+      // score
+      score += dt*12; // time-based points
+      elapsed += dt;
+    }
+
+    function draw(){
+      // bg
+      ctx.clearRect(0,0,W,H);
+      // grid glow background
+      ctx.save();
+      const g = ctx.createLinearGradient(0,0,0,H);
+      g.addColorStop(0,'#071229'); g.addColorStop(1,'#0b1b35');
+      ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+
+      // player
+      ctx.shadowColor = shield.active? '#22d3ee' : '#38bdf8';
+      ctx.shadowBlur = shield.active? 30 : 18;
+      ctx.fillStyle = '#93c5fd';
+      ctx.fillRect(player.x, player.y, player.w, player.h);
+      if(shield.active){
+        ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 3;
+        ctx.strokeRect(player.x-4, player.y-4, player.w+8, player.h+8);
+      }
+      ctx.shadowBlur=0;
+
+      // hazards
+      ctx.fillStyle = '#ef4444';
+      for(const h of hazards){ ctx.fillRect(h.x, h.y, h.w, h.h); }
+
+      // gems
+      ctx.fillStyle = '#22d3ee';
+      for(const g of gems){
+        ctx.beginPath();
+        ctx.moveTo(g.x+g.w/2, g.y);
+        ctx.lineTo(g.x+g.w, g.y+g.h/2);
+        ctx.lineTo(g.x+g.w/2, g.y+g.h);
+        ctx.lineTo(g.x, g.y+g.h/2);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // HUD
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = 'bold 18px system-ui';
+      ctx.fillText(`النتيجة: ${Math.floor(score)}`, 14, 26);
+      ctx.fillText(`الأفضل: ${best}`, 14, 50);
+      ctx.fillText(`جواهر: ${shield.charges} / 3`, 14, 74);
+      if(shield.active){ ctx.fillText(`درع: ${shield.timer.toFixed(1)}s`, 14, 98); }
+
+      if(!running){
+        ctx.fillStyle = 'rgba(0,0,0,.45)';
+        ctx.fillRect(0,0,W,H);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = 'bold 32px system-ui';
+        ctx.textAlign='center';
+        ctx.fillText('اضغط تشغيل للبدء', W/2, H/2 - 20);
+        ctx.font = '16px system-ui';
+        ctx.fillText('تجنّب المربعات الحمراء واجمع الجواهر!', W/2, H/2 + 12);
+        ctx.textAlign='start';
+      }
+    }
+
+    function loop(ts){
+      if(!last) last = ts;
+      const dt = Math.min(0.033, (ts - last)/1000);
+      last = ts;
+      if(running) update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    // inputs
+    addEventListener('keydown', e=>{
+      if(e.key==='ArrowLeft') inputs.left=true;
+      if(e.key==='ArrowRight') inputs.right=true;
+    });
+    addEventListener('keyup', e=>{
+      if(e.key==='ArrowLeft') inputs.left=false;
+      if(e.key==='ArrowRight') inputs.right=false;
+    });
+
+    // Pointer / touch
+    canvas.addEventListener('pointerdown', e=>{ inputs.pointer = e.offsetX; });
+    canvas.addEventListener('pointermove', e=>{ if(inputs.pointer!=null) inputs.pointer = e.offsetX; });
+    addEventListener('pointerup', ()=>{ inputs.pointer=null; });
+    addEventListener('pointercancel', ()=>{ inputs.pointer=null; });
+
+    // Buttons
+    document.getElementById('btnStart').onclick = ()=>{ running = true; };
+    document.getElementById('btnRestart').onclick = ()=>{ reset(); running = true; };
+
+    reset();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
